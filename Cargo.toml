@@ -1,0 +1,8 @@
+[package]
+name = "meshblot"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+description = "Offline verification and delivery of segmented triangle meshes"
+
+[dependencies]

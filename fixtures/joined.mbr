@@ -1,0 +1,26 @@
+meshblot 1
+
+# 10 and 20 are joined along directed slot zero.
+piece 10
+vertex 1 0 0 0
+vertex 2 4 0 0
+vertex 3 0 4 0
+face 1 1 2 3 7
+seam 1 0 20 2 0
+end
+
+piece 20
+alias 1 10 2
+alias 2 10 1
+vertex 3 4 -4 2
+face 2 1 2 3 7
+seam 2 0 10 1 0
+end
+
+# The exact same points as 10 have a separate identity.
+piece 30
+vertex 1 0 0 0
+vertex 2 4 0 0
+vertex 3 0 4 0
+face 1 1 2 3 9
+end
