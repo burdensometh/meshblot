@@ -70,6 +70,21 @@ impl Inspection {
     pub fn contains_face(&self, key: FaceKey) -> bool {
         self.topology.faces.contains_key(&key)
     }
+
+    /// The classification of a piece if the directory names it. `None` means the
+    /// archive has no entry for that identity, so its absence is a real deletion
+    /// rather than missing evidence.
+    pub fn piece_state(&self, piece: PieceId) -> Option<PieceState> {
+        self.pieces.iter().find(|summary| summary.id == piece).map(|summary| summary.state)
+    }
+
+    /// Byte spans that caused this piece to be rejected or left unreadable, in
+    /// stable order. The subject of each issue points at the piece itself, so a
+    /// rejection propagated from a neighbor still names the alias or seam row
+    /// that carried the dependency.
+    pub fn piece_issues(&self, piece: PieceId) -> impl Iterator<Item = &Issue> {
+        self.issues.iter().filter(move |issue| issue.subject.piece() == Some(piece))
+    }
 }
 
 pub fn inspect<R: Read + Seek>(input: R, limits: Limits) -> Result<Inspection, ReadError> {

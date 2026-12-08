@@ -100,7 +100,7 @@ pub fn execute(command: Command) -> RunResult<u8> {
             let after = select(&right, selector);
             let delta = compare(&before, &after, physical);
             report(out.as_deref(), limits, |out| write_delta(out, &delta))?;
-            if delta.before_partial || delta.after_partial {
+            if delta.before_partial || delta.after_partial || delta.has_pending() {
                 Ok(3)
             } else {
                 Ok(if delta.changed() { 4 } else { 0 })

@@ -48,6 +48,8 @@ A face refers to local vertex labels, including aliases. Alias chains may traver
 
 The baseline uses a piece as the isolation unit. A wrong row, undirected edge with more than two incident faces, degenerate triangle or incorrect seam can reject its piece. A decoded piece that depends on a rejected piece is also rejected. Dependency goes from the piece declaring the reference to the piece it uses. There is no topology proof for unreadable or rejected pieces. Geometry from independently certified pieces remains exportable.
 
+A comparison only states a face or edge is absent when the other archive can certify it: the directory has no such piece, or the piece decoded and passed audit without that row. When the other side's piece is unreadable or rejected, the absence is pending instead, and the comparison cites the failing byte span and which side of the comparison it came from.
+
 ## Text recipe
 
 UTF-8 text begins with meshblot 1. Fields are separated by ASCII whitespace; # introduces a line comment. Every piece ends with end. Each record is one physical line. Detail declarations can be given in any order after the piece declaration. Output made by pack sorts piece IDs, vertex labels, face labels and seam sides. Unpack normalizes the same order.

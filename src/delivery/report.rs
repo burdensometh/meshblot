@@ -1,9 +1,9 @@
 use std::fmt;
 use std::io::{self, Write};
 
-use crate::engine::{Delta, Inspection, Selection, Trace, TraceEnd};
+use crate::engine::{Delta, Inspection, PendingCause, Selection, Trace, TraceEnd};
 use crate::geometry::SurfaceGroup;
-use crate::model::{Bounds, Issue, PieceId, Source, VertexValue, Work};
+use crate::model::{Bounds, FaceKey, HalfEdge, Issue, PieceId, Source, VertexValue, Work};
 use crate::topology::Proof;
 
 use super::Output;
@@ -168,7 +168,63 @@ pub fn write_delta<W: Write>(output: &mut Output<W>, delta: &Delta) -> io::Resul
             PrintProof(change.before_proof), PrintProof(change.after_proof),
         ))?;
     }
+    if delta.has_pending() {
+        output.line(format_args!(
+            "pending\tfaces={}\tlinks={}",
+            delta.pending_face_count(), delta.pending_links.len(),
+        ))?;
+    }
+    for pending in &delta.pending_faces {
+        output.line(format_args!(
+            "pending-face\t{}\t{}\tmissing={}\tpiece={}",
+            pending.face, pending.candidate.code(), pending.missing_from.name(), pending.piece.code(),
+        ))?;
+        let subject = PendingSubject::Face(pending.face);
+        for cause in &pending.causes {
+            write_pending_cause(output, subject, cause)?;
+        }
+    }
+    for pending in &delta.pending_links {
+        output.line(format_args!(
+            "pending-edge\t{}\t{}\t{}\tmissing={}\tendpoints={}",
+            pending.left, pending.right, pending.candidate.code(), pending.missing_from.name(),
+            pending.endpoints.len(),
+        ))?;
+        for endpoint in &pending.endpoints {
+            output.line(format_args!(
+                "pending-endpoint\t{}\t{}\t{}\tpiece={}",
+                pending.left, pending.right, endpoint.face, endpoint.piece.code(),
+            ))?;
+            let subject = PendingSubject::Edge(pending.left, pending.right);
+            for cause in &endpoint.causes {
+                write_pending_cause(output, subject, cause)?;
+            }
+        }
+    }
     Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum PendingSubject {
+    Face(FaceKey),
+    Edge(HalfEdge, HalfEdge),
+}
+
+fn write_pending_cause<W: Write>(
+    output: &mut Output<W>,
+    subject: PendingSubject,
+    cause: &PendingCause,
+) -> io::Result<()> {
+    match subject {
+        PendingSubject::Face(face) => output.line(format_args!(
+            "pending-cause\tface\t{face}\t{}\trelated={}\t{}",
+            cause.source, OptionalSource(cause.related), cause.detail,
+        )),
+        PendingSubject::Edge(left, right) => output.line(format_args!(
+            "pending-cause\tedge\t{left}\t{right}\t{}\trelated={}\t{}",
+            cause.source, OptionalSource(cause.related), cause.detail,
+        )),
+    }
 }
 
 pub fn write_trace<W: Write>(output: &mut Output<W>, trace: &Trace) -> io::Result<()> {
