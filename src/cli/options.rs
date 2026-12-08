@@ -23,6 +23,7 @@ USAGE
   meshblot stats ARCHIVE [selection options] [--output FILE]
   meshblot stars ARCHIVE [selection options] [--all] [--output FILE]
   meshblot route ARCHIVE FROM_PIECE:FACE TO_PIECE:FACE [--output FILE]
+  meshblot preflight ARCHIVE [--output FILE]
   meshblot partition ARCHIVE DIRECTORY [selection options]
   meshblot section ARCHIVE AXIS LEVEL [selection options] [--output FILE]
   meshblot compare BEFORE AFTER [selection options] [--physical] [--output FILE]
@@ -91,6 +92,10 @@ pub enum Action {
         out: Option<PathBuf>,
         start: FaceKey,
         goal: FaceKey,
+    },
+    Preflight {
+        archive: PathBuf,
+        out: Option<PathBuf>,
     },
     Partition {
         archive: PathBuf,
@@ -329,6 +334,10 @@ impl Spec {
                 let start = face_address(self.positional(1)?)?;
                 let goal = face_address(self.positional(2)?)?;
                 Ok(Action::Route { archive: self.path(0), out: self.out(), start, goal })
+            }
+            "preflight" | "precheck" | "prevalidate" => {
+                self.require_count(name, 1)?;
+                Ok(Action::Preflight { archive: self.path(0), out: self.out() })
             }
             "partition" => {
                 self.require_count(name, 2)?;

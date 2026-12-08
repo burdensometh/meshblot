@@ -1,31 +1,61 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 
 use crate::engine::Selection;
 use crate::geometry::{Axis, Cut, CutOrigin, CutPoint, Frame, View};
-use crate::model::FaceKey;
+use crate::model::{FaceKey, ResolvedFace, RootVertex, VertexKey};
+use crate::topology::Adjacency;
 
 use super::Output;
 
 pub fn write_obj<W: Write>(output: &mut Output<W>, selection: &Selection<'_>) -> io::Result<()> {
+    let faces: Vec<&ResolvedFace> = selection.emitted_faces().collect();
+    let edges: Vec<Adjacency> = selection.adjacencies().copied().collect();
+    write_obj_faces(
+        output,
+        &faces,
+        &edges,
+        &selection.seeds,
+        selection.source.partial(),
+    )
+}
+
+/// Writes an OBJ for an explicit ordered set of resolved faces.  Used by the
+/// face-level partition preflight so that surfaces salvaged from pieces the
+/// legacy piece-level audit would withhold are delivered with the same
+/// comments and vertex numbering as ordinary selections.
+pub fn write_obj_faces<W: Write>(
+    output: &mut Output<W>,
+    faces: &[&ResolvedFace],
+    edges: &[Adjacency],
+    seeds: &BTreeSet<FaceKey>,
+    partial: bool,
+) -> io::Result<()> {
     output.line(format_args!("# MeshBlot OBJ 1"))?;
     output.line(format_args!(
         "# seeds={} faces={} archive={}",
-        selection.seeds.len(),
-        selection.faces.len(),
-        if selection.source.partial() { "partial" } else { "valid" },
+        seeds.len(),
+        faces.len(),
+        if partial { "partial" } else { "valid" },
     ))?;
 
     let mut indexes = BTreeMap::new();
-    for (index, (key, vertex)) in selection.vertices().into_iter().enumerate() {
+    let mut vertices: BTreeMap<VertexKey, RootVertex> = BTreeMap::new();
+    for face in faces {
+        for vertex in face.roots {
+            vertices.entry(vertex.key).or_insert(vertex);
+        }
+    }
+    for (index, (key, vertex)) in vertices.iter().enumerate() {
         let index = index + 1;
-        indexes.insert(key, index);
+        indexes.insert(*key, index);
         output.line(format_args!("# point {} @{}", key, vertex.source))?;
         output.line(format_args!("v {} {} {}", vertex.point.x, vertex.point.y, vertex.point.z))?;
     }
 
+    let emitted: BTreeSet<FaceKey> = faces.iter().map(|face| face.face.key).collect();
     let mut group = None;
-    for face in selection.emitted_faces() {
+    for face in faces {
         let next_group = (face.face.key.piece, face.face.group);
         if group != Some(next_group) {
             output.line(format_args!("g piece{}_surface{}", next_group.0, next_group.1))?;
@@ -37,11 +67,14 @@ pub fn write_obj<W: Write>(output: &mut Output<W>, selection: &Selection<'_>) ->
             "# face {} @{} {}",
             key,
             face.face.source,
-            if selection.seeds.contains(&key) { "seed" } else { "closure" },
+            if seeds.contains(&key) { "seed" } else { "closure" },
         ))?;
         output.line(format_args!("f {first} {second} {third}"))?;
     }
-    for edge in selection.adjacencies() {
+    for edge in edges {
+        if !emitted.contains(&edge.left.face) || !emitted.contains(&edge.right.face) {
+            continue;
+        }
         let [first, second] = edge.proof.locations();
         output.line(format_args!(
             "# edge {} {} {} @{} @{}",

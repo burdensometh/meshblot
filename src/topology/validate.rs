@@ -8,6 +8,7 @@ use crate::model::{
 
 use super::aliases::{Fault, Resolutions};
 use super::incidence::Evidence;
+use super::preflight::{assess as assess_preflight, DependencyLink, Preflight};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Proof {
@@ -50,6 +51,7 @@ pub struct Topology {
     pub issues: Vec<Issue>,
     pub alias_steps: usize,
     pub checked_edges: usize,
+    pub preflight: Preflight,
 }
 
 pub fn inspect_topology(
@@ -69,15 +71,27 @@ pub fn inspect_topology(
         .collect();
     let mut edges = incidence.verify(&seams, &mut issues);
 
-    let mut rejected = initially_rejected;
+    let mut rejected = initially_rejected.clone();
     rejected.extend(issues.iter().filter_map(|issue| issue.subject.piece()));
     let reverse = collect_dependencies(pieces);
-    propagate(rejected.clone(), &mut rejected, &reverse, &mut issues);
+    let links = propagate(rejected.clone(), &mut rejected, &reverse, &mut issues);
+    issues.sort();
+    issues.dedup();
+
+    // Face-level prevalidation uses the full resolved graph before the legacy
+    // piece-level retention removes faces of rejected pieces.
+    let preflight = assess_preflight(
+        pieces,
+        &initially_rejected,
+        &faces,
+        &edges,
+        &issues,
+        &links,
+    );
+
     let mut faces = faces;
     faces.retain(|key, _| !rejected.contains(&key.piece));
     edges.retain(|edge| faces.contains_key(&edge.left.face) && faces.contains_key(&edge.right.face));
-    issues.sort();
-    issues.dedup();
     Ok(Topology {
         faces,
         edges,
@@ -85,6 +99,7 @@ pub fn inspect_topology(
         issues,
         alias_steps: resolutions.steps,
         checked_edges,
+        preflight,
     })
 }
 
@@ -154,7 +169,13 @@ fn add_dependency(reverse: &mut Reverse, dependent: PieceId, dependency: PieceId
     }
 }
 
-fn propagate(seeds: BTreeSet<PieceId>, rejected: &mut BTreeSet<PieceId>, reverse: &Reverse, issues: &mut Vec<Issue>) {
+fn propagate(
+    seeds: BTreeSet<PieceId>,
+    rejected: &mut BTreeSet<PieceId>,
+    reverse: &Reverse,
+    issues: &mut Vec<Issue>,
+) -> Vec<DependencyLink> {
+    let mut links = Vec::new();
     let mut queue = VecDeque::from_iter(seeds);
     while let Some(bad) = queue.pop_front() {
         let Some(incoming) = reverse.get(&bad) else {
@@ -168,8 +189,10 @@ fn propagate(seeds: BTreeSet<PieceId>, rejected: &mut BTreeSet<PieceId>, reverse
                     source,
                     format!("depends on rejected piece {bad}"),
                 ));
+                links.push(DependencyLink { dependent, bad, source });
                 queue.push_back(dependent);
             }
         }
     }
+    links
 }

@@ -4,8 +4,9 @@ use std::io::{self, BufReader, BufWriter, Cursor, Write};
 use std::path::Path;
 
 use crate::delivery::{
-    partition, publish, write_audit, write_delta, write_layout, write_obj, write_recipe, write_route,
-    write_section, write_stars, write_stats, write_svg, write_trace, Output,
+    partition_preflight, publish, write_audit, write_delta, write_layout, write_obj,
+    write_preflight, write_recipe, write_route, write_section, write_stars, write_stats,
+    write_svg, write_trace, Output,
 };
 use crate::engine::{compare, inspect, select, trace, Inspection, TraceEnd};
 use crate::model::Limits;
@@ -75,13 +76,30 @@ pub fn execute(command: Command) -> RunResult<u8> {
             report(out.as_deref(), limits, |out| write_route(out, &route))?;
             Ok(if matches!(route, Route::Found { .. }) { 0 } else { 3 })
         }
+        Action::Preflight { archive, out } => {
+            check_destination(out.as_deref(), &[&archive])?;
+            let state = open(&archive, limits)?;
+            report(out.as_deref(), limits, |out| write_preflight(out, &state))?;
+            eprintln!(
+                "meshblot: preflight={} pieces={} accepted={} rejected={} unreadable={} issues={}",
+                state.preflight().verdict.code(),
+                state.preflight().pieces.len(),
+                state.preflight().accepted.len(),
+                state.preflight().rejected.len(),
+                state.preflight().unreadable.len(),
+                state.issues.len(),
+            );
+            Ok(result(&state))
+        }
         Action::Partition { archive, destination, selector } => {
             let state = open(&archive, limits)?;
-            let selection = select(&state, selector);
-            let delivery = partition(&selection, &destination, limits.output_bytes)?;
+            let delivery =
+                partition_preflight(&state, &selector, &destination, limits.output_bytes)?;
             eprintln!(
-                "meshblot: {} files, {} emitted faces, {} output bytes, {} issue(s)",
-                delivery.files, delivery.faces, delivery.bytes, state.issues.len(),
+                "meshblot: {} files, {} emitted faces, {} output bytes, preflight={}, surfaces={}, rejected={}, unreadable={}, {} issue(s)",
+                delivery.files, delivery.faces, delivery.bytes, delivery.status.code(),
+                delivery.surfaces, delivery.rejected_faces, delivery.unreadable_pieces,
+                state.issues.len(),
             );
             Ok(result(&state))
         }

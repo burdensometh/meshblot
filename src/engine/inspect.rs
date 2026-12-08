@@ -5,7 +5,7 @@ use crate::geometry::{MeshMeasures, SpatialIndex};
 use crate::model::{
     Bounds, Code, FaceKey, Issue, Limits, PieceId, Source, Subject, Vertex, VertexKey, Work,
 };
-use crate::topology::{inspect_topology, Components, Topology};
+use crate::topology::{inspect_topology, Components, Preflight, Topology};
 use crate::wire::{read_archive, ReadError};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -69,6 +69,12 @@ impl Inspection {
 
     pub fn contains_face(&self, key: FaceKey) -> bool {
         self.topology.faces.contains_key(&key)
+    }
+
+    /// Face-level prevalidation verdict, rejected-face annotations and the
+    /// independently verifiable surfaces used by partition delivery.
+    pub fn preflight(&self) -> &Preflight {
+        &self.topology.preflight
     }
 }
 
