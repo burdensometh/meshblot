@@ -36,7 +36,9 @@ pub fn encode(pieces: &[Piece], limits: Limits) -> Result<Vec<u8>, ReadError> {
         Exceeded::check(LimitKind::PieceRows, u32::MAX as u64, rows as u64)?;
         total_rows = total_rows.saturating_add(rows);
         Exceeded::check(LimitKind::Rows, limits.rows as u64, total_rows as u64)?;
-        let length = counts.length().ok_or_else(|| piece_error(piece, "piece size overflow"))?;
+        let length = counts
+            .length(!piece.placement.is_identity())
+            .ok_or_else(|| piece_error(piece, "piece size overflow"))?;
         Exceeded::check(LimitKind::PieceBytes, limits.piece_bytes, length as u64)?;
         let offset = total_size;
         total_size = offset.checked_add(length).ok_or_else(|| piece_error(piece, "archive size overflow"))?;
@@ -72,6 +74,10 @@ fn piece_error(piece: &Piece, detail: &str) -> ReadError {
     ReadError::Format(Issue::new(Code::Record, Subject::Piece(piece.id), piece.source, detail))
 }
 
+fn placement_error(piece: &Piece, detail: &str) -> ReadError {
+    ReadError::Format(Issue::new(Code::Placement, Subject::Piece(piece.id), piece.source, detail))
+}
+
 fn size_error(detail: &str) -> ReadError {
     ReadError::Format(Issue::new(
         Code::Header,
@@ -89,6 +95,9 @@ fn canonical_payload(piece: &Piece, counts: Counts, length: usize) -> Result<Vec
     faces.sort_by_key(|face| face.key);
     seams.sort_by_key(|seam| seam.edge);
 
+    if !piece.placement.valid() {
+        return Err(placement_error(piece, "piece coordinate system reuses an axis or has an invalid origin"));
+    }
     for vertex in &vertices {
         let invalid = match vertex.value {
             VertexValue::Owned(point) => !point.in_domain(),
@@ -96,6 +105,14 @@ fn canonical_payload(piece: &Piece, counts: Counts, length: usize) -> Result<Vec
         };
         if vertex.key.piece != piece.id || vertex.key.label == 0 || invalid {
             return Err(piece_error(piece, "invalid owner or value for vertex"));
+        }
+        if let VertexValue::Owned(point) = vertex.value {
+            if piece.placement.apply(point).is_none() {
+                return Err(placement_error(
+                    piece,
+                    "owned point maps outside the deliverable coordinate domain",
+                ));
+            }
         }
     }
     for face in &faces {

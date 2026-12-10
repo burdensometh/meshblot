@@ -54,10 +54,18 @@ pub fn trace(inspection: &Inspection, start: VertexKey, limit: usize) -> Trace {
         });
         match vertex.value {
             VertexValue::Alias(next) => current = next,
-            VertexValue::Owned(point) if rejected => {
-                break TraceEnd::RejectedRoot { owner: current, point };
+            VertexValue::Owned(point) => {
+                // The end of a chain is reported at its real delivered position.
+                let point = inspection
+                    .placements
+                    .get(&current.piece)
+                    .and_then(|placement| placement.apply(point))
+                    .unwrap_or(point);
+                if rejected {
+                    break TraceEnd::RejectedRoot { owner: current, point };
+                }
+                break TraceEnd::Root { owner: current, point };
             }
-            VertexValue::Owned(point) => break TraceEnd::Root { owner: current, point },
         }
     };
     Trace { start, steps, end }

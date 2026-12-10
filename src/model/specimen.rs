@@ -1,4 +1,4 @@
-use super::{Bounds, FaceKey, HalfEdge, PieceId, Point, Source, VertexKey};
+use super::{Bounds, FaceKey, HalfEdge, PieceId, Placement, Point, Source, VertexKey};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum VertexValue {
@@ -38,6 +38,7 @@ pub struct Seam {
 pub struct Piece {
     pub id: PieceId,
     pub source: Source,
+    pub placement: Placement,
     pub vertices: Vec<Vertex>,
     pub faces: Vec<Face>,
     pub seams: Vec<Seam>,
@@ -48,6 +49,7 @@ impl Piece {
         Self {
             id,
             source,
+            placement: Placement::IDENTITY,
             vertices: Vec::new(),
             faces: Vec::new(),
             seams: Vec::new(),

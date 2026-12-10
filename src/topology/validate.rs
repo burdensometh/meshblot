@@ -59,6 +59,16 @@ pub fn inspect_topology(
 ) -> Result<Topology, Exceeded> {
     let resolutions = Resolutions::resolve(pieces, limits.dependency_steps)?;
     let mut issues = resolutions.problems(pieces);
+    for piece in pieces {
+        if !piece.placement.valid() {
+            issues.push(Issue::new(
+                Code::Placement,
+                Subject::Piece(piece.id),
+                piece.source,
+                "piece coordinate system reuses an axis or has an invalid origin",
+            ));
+        }
+    }
     let faces = resolve_faces(pieces, &resolutions, &mut issues);
     let incidence = Evidence::from_faces(faces.values());
     let checked_edges = incidence.side_count();
@@ -100,12 +110,20 @@ fn resolve_faces(
         let [Ok(first), Ok(second), Ok(third)] = records else {
             for (corner, record) in corners.into_iter().zip(records) {
                 if let Err(fault) = record {
-                    let mut issue = Issue::new(
-                        Code::MissingVertex,
-                        Subject::Face(face.key),
-                        face.source,
-                        format!("face corner {corner} has no resolved owner"),
-                    );
+                    let mut issue = match fault {
+                        Fault::Placement(_) => Issue::new(
+                            Code::Placement,
+                            Subject::Face(face.key),
+                            face.source,
+                            format!("face corner {corner} has no deliverable position"),
+                        ),
+                        _ => Issue::new(
+                            Code::MissingVertex,
+                            Subject::Face(face.key),
+                            face.source,
+                            format!("face corner {corner} has no resolved owner"),
+                        ),
+                    };
                     if let Fault::Cycle(_, source) = fault {
                         issue.related = Some(source);
                     }

@@ -3,7 +3,7 @@ use std::io::{self, Write};
 
 use crate::engine::{Delta, Inspection, Selection, Trace, TraceEnd};
 use crate::geometry::SurfaceGroup;
-use crate::model::{Bounds, Issue, PieceId, Source, VertexValue, Work};
+use crate::model::{Bounds, Issue, PieceId, Placement, Source, VertexValue, Work};
 use crate::topology::Proof;
 
 use super::Output;
@@ -44,10 +44,11 @@ pub fn write_audit<W: Write>(
     if options.pieces {
         for piece in &inspection.pieces {
             output.line(format_args!(
-                "piece\t{}\t{}\tdir={}\tdata={}\trows={}\tdecoded={}/{}/{}\taccepted={}\towned={}\tfaced={}",
+                "piece\t{}\t{}\tdir={}\tdata={}\trows={}\tdecoded={}/{}/{}\taccepted={}\towned={}\tfaced={}\taxes={}",
                 piece.id, piece.state.code(), piece.directory, piece.payload, piece.rows,
                 piece.vertices, piece.faces, piece.seams, piece.accepted_faces,
                 OptionalBounds(piece.owned_bounds), OptionalBounds(piece.face_bounds),
+                PrintPlacement(piece.placement),
             ))?;
         }
     }
@@ -199,6 +200,7 @@ pub fn write_trace<W: Write>(output: &mut Output<W>, trace: &Trace) -> io::Resul
 
 struct OptionalSource(Option<Source>);
 struct OptionalBounds(Option<Bounds>);
+struct PrintPlacement(Option<Placement>);
 struct PrintProof(Option<Proof>);
 struct Pieces<I>(I);
 
@@ -216,6 +218,15 @@ impl fmt::Display for OptionalBounds {
         match self.0 {
             Some(bounds) => fmt::Display::fmt(&bounds, out),
             None => out.write_str("-"),
+        }
+    }
+}
+
+impl fmt::Display for PrintPlacement {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Some(placement) if !placement.is_identity() => fmt::Display::fmt(&placement, out),
+            _ => out.write_str("-"),
         }
     }
 }

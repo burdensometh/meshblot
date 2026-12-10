@@ -13,6 +13,8 @@ MeshBlot checks and delivers segmented triangle meshes stored in the synthetic M
 
 The fixture has a cross-piece seam between faces 10:1 and 20:2, and an independent face 30:1 with precisely the same coordinates as 10:1. The narrow window starts at 10:1 and exports 20:2 through the reciprocal seam. Restricting seeds by piece keeps 30:1 out of the selected component. OBJ comments name each face, root point, and accepted seam, and carry their source offsets and lengths.
 
+Pieces may declare their own coordinate system: an origin plus a signed world direction for each local axis, including reversal. The same delivered point can then be stored under different coordinates in two pieces. Auditing, spatial selection and every delivered format work on the converted real positions under the original vertex identities, so a joined mesh compares equal no matter how its pieces are placed. fixtures/placed.mbr stores the fixture's exact delivered geometry through two non-identity systems. An invalid system or a conversion that leaves the coordinate domain rejects only its piece and the pieces depending on it; archives without coordinate system records read and write exactly as before.
+
 ## Interfaces
 
 | Command | Use |

@@ -3,8 +3,8 @@ use std::fmt;
 use std::io::BufRead;
 
 use crate::model::{
-    Exceeded, Face, FaceKey, LimitKind, Limits, Piece, PieceId, Point, Seam, Side, Source, Vertex,
-    VertexKey, VertexValue,
+    AxisDirection, Exceeded, Face, FaceKey, LimitKind, Limits, Piece, PieceId, Placement, Point,
+    Seam, Side, Source, Vertex, VertexKey, VertexValue,
 };
 
 const MAX_LINE: usize = 16 * 1024;
@@ -110,6 +110,7 @@ struct Workpiece {
     vertices: BTreeSet<u32>,
     faces: BTreeSet<u32>,
     seams: BTreeSet<(u32, Side)>,
+    axes_seen: bool,
     rows: usize,
 }
 
@@ -138,6 +139,19 @@ impl Workpiece {
         self.vertices.clear();
         self.faces.clear();
         self.seams.clear();
+        self.axes_seen = false;
+        Ok(())
+    }
+
+    fn placement(&mut self, line: &Line, placement: Placement) -> Result<(), RecipeError> {
+        let Some(piece) = self.open.as_mut() else {
+            return Err(line.error("record outside a piece"));
+        };
+        if self.axes_seen {
+            return Err(line.error("coordinate system was declared twice"));
+        }
+        self.axes_seen = true;
+        piece.placement = placement;
         Ok(())
     }
 
@@ -262,6 +276,11 @@ pub fn read<R: BufRead>(reader: R, limits: Limits) -> Result<Vec<Piece>, RecipeE
                 ops.finish()?;
                 product.end(&line)?;
             }
+            "axes" => {
+                let placement = coordinate_system(&mut ops)?;
+                ops.finish()?;
+                product.placement(&line, placement)?;
+            }
             opcode => {
                 let row = record(opcode, &mut ops)?;
                 ops.finish()?;
@@ -276,6 +295,25 @@ pub fn read<R: BufRead>(reader: R, limits: Limits) -> Result<Vec<Piece>, RecipeE
         return Err(input.error(input.used, "open piece is missing end"));
     }
     Ok(product.pieces)
+}
+
+fn coordinate_system(args: &mut Operands<'_>) -> Result<Placement, RecipeError> {
+    let origin = Point::new(
+        args.take("origin x")?,
+        args.take("origin y")?,
+        args.take("origin z")?,
+    );
+    let mut axes = [AxisDirection::PosX; 3];
+    for (slot, axis) in axes.iter_mut().enumerate() {
+        let word = args.take::<String>("axis direction")?;
+        *axis = AxisDirection::parse(&word).ok_or_else(|| {
+            args.line.error(format!("invalid direction for local axis {slot}: {word}"))
+        })?;
+    }
+    Placement::new(origin, axes).ok_or_else(|| {
+        args.line
+            .error("coordinate system needs an in-domain origin and three distinct world axes")
+    })
 }
 
 fn record(opcode: &str, args: &mut Operands<'_>) -> Result<Record, RecipeError> {
@@ -310,5 +348,64 @@ fn record(opcode: &str, args: &mut Operands<'_>) -> Result<Record, RecipeError> 
             Ok(Record::Seam(label, side, goal, args.side()?))
         }
         name => Err(args.line.error(format!("unknown declaration {name}"))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::delivery::{write_recipe, Output};
+
+    fn parse(text: &str) -> Result<Vec<Piece>, RecipeError> {
+        read(std::io::Cursor::new(text), Limits::default())
+    }
+
+    #[test]
+    fn axes_declares_the_piece_coordinate_system() {
+        let pieces = parse("meshblot 1\npiece 2\naxes 100 0 0 -x +y +z\nvertex 1 96 -4 2\nend\n")
+            .unwrap();
+        assert_eq!(
+            pieces[0].placement,
+            Placement::new(
+                Point::new(100, 0, 0),
+                [AxisDirection::NegX, AxisDirection::PosY, AxisDirection::PosZ],
+            )
+            .unwrap(),
+        );
+        // No declaration keeps the identity system.
+        let pieces = parse("meshblot 1\npiece 2\nvertex 1 0 0 0\nend\n").unwrap();
+        assert_eq!(pieces[0].placement, Placement::IDENTITY);
+    }
+
+    #[test]
+    fn axes_rejects_bad_declarations() {
+        let twice = "meshblot 1\npiece 2\naxes 0 0 0 +x +y +z\naxes 0 0 0 +x +y +z\nend\n";
+        assert!(parse(twice).unwrap_err().to_string().contains("twice"));
+        let outside = "meshblot 1\naxes 0 0 0 +x +y +z\n";
+        assert!(parse(outside).unwrap_err().to_string().contains("outside a piece"));
+        let reused = "meshblot 1\npiece 2\naxes 0 0 0 +x -x +z\nend\n";
+        assert!(parse(reused).unwrap_err().to_string().contains("distinct"));
+        let token = "meshblot 1\npiece 2\naxes 0 0 0 x +y +z\nend\n";
+        assert!(parse(token).unwrap_err().to_string().contains("invalid direction"));
+        let far = "meshblot 1\npiece 2\naxes 1000000001 0 0 +x +y +z\nend\n";
+        assert!(parse(far).unwrap_err().to_string().contains("in-domain"));
+    }
+
+    #[test]
+    fn recipe_round_trip_preserves_coordinate_systems() {
+        let text = "meshblot 1\n\npiece 2\naxes 100 0 0 -x +y +z\nvertex 1 96 -4 2\nvertex 2 90 0 0\nvertex 3 96 -4 5\nface 4 1 2 3 7\nend\n\npiece 3\nvertex 1 0 0 0\nvertex 2 5 0 0\nvertex 3 0 5 0\nface 1 1 2 3 0\nend\n";
+        let first = parse(text).unwrap();
+        let mut one = Vec::new();
+        write_recipe(&mut Output::new(&mut one, 65_536), &first).unwrap();
+        let one = String::from_utf8(one).unwrap();
+        assert!(one.contains("axes 100 0 0 -x +y +z"));
+        assert_eq!(one.matches("axes").count(), 1);
+
+        let second = parse(&one).unwrap();
+        assert_eq!(second[0].placement, first[0].placement);
+        assert_eq!(second[1].placement, Placement::IDENTITY);
+        let mut two = Vec::new();
+        write_recipe(&mut Output::new(&mut two, 65_536), &second).unwrap();
+        assert_eq!(one.as_bytes(), two.as_slice());
     }
 }

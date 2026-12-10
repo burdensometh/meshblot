@@ -1,12 +1,12 @@
 use std::collections::BTreeMap;
 
 use crate::model::{
-    Code, Face, FaceKey, Issue, Limits, Piece, PieceId, Point, Seam, Side, Source, Subject, Vertex,
-    VertexKey, VertexValue,
+    AxisDirection, Code, Face, FaceKey, Issue, Limits, Piece, PieceId, Placement, Point, Seam,
+    Side, Source, Subject, Vertex, VertexKey, VertexValue,
 };
 
 use super::bytes::{Bytes, Window};
-use super::layout::{Counts, FACE, PIECE_HEADER, PIECE_MAGIC, SEAM, VERTEX};
+use super::layout::{Counts, FACE, HAS_PLACEMENT, PIECE_HEADER, PIECE_MAGIC, PLACEMENT, SEAM, VERTEX};
 use super::Entry;
 
 pub(super) fn decode(bytes: &[u8], entry: &Entry, limits: Limits) -> Result<Piece, Issue> {
@@ -19,9 +19,9 @@ pub(super) fn decode(bytes: &[u8], entry: &Entry, limits: Limits) -> Result<Piec
             detail,
         )
     };
-    let counts = decode_header(&mut cursor, entry.id)
+    let (counts, has_placement) = decode_header(&mut cursor, entry.id)
         .ok_or_else(|| from_header("invalid piece header or identity mismatch"))?;
-    if counts.length() != Some(bytes.len()) || counts.total() != Some(entry.rows) {
+    if counts.length(has_placement) != Some(bytes.len()) || counts.total() != Some(entry.rows) {
         return Err(from_header("row counts, physical length and directory disagree"));
     }
     if entry.rows > limits.rows_per_piece {
@@ -32,9 +32,23 @@ pub(super) fn decode(bytes: &[u8], entry: &Entry, limits: Limits) -> Result<Piec
             "piece row budget exceeded",
         ));
     }
+    let placement = if has_placement {
+        let source = Source::new(cursor.at(), PLACEMENT as u64);
+        decode_placement(&mut cursor).ok_or_else(|| {
+            Issue::new(
+                Code::Placement,
+                Subject::Piece(entry.id),
+                source,
+                "invalid origin, axis direction or reused axis in the piece coordinate system",
+            )
+        })?
+    } else {
+        Placement::IDENTITY
+    };
     let mut piece = Piece {
         id: entry.id,
         source: entry.payload,
+        placement,
         vertices: Vec::with_capacity(counts.vertices),
         faces: Vec::with_capacity(counts.faces),
         seams: Vec::with_capacity(counts.seams),
@@ -43,6 +57,18 @@ pub(super) fn decode(bytes: &[u8], entry: &Entry, limits: Limits) -> Result<Piec
     read_faces(&mut cursor, counts.faces, &mut piece)?;
     read_seams(&mut cursor, counts.seams, &mut piece)?;
     debug_assert_eq!(cursor.left(), 0);
+    for vertex in &piece.vertices {
+        if let VertexValue::Owned(point) = vertex.value {
+            if placement.apply(point).is_none() {
+                return Err(Issue::new(
+                    Code::Placement,
+                    Subject::Vertex(vertex.key),
+                    vertex.source,
+                    "owned point maps outside the deliverable coordinate domain",
+                ));
+            }
+        }
+    }
     if piece.own_bounds() != entry.owned_bounds {
         return Err(Issue::new(
             Code::BadBounds,
@@ -55,13 +81,28 @@ pub(super) fn decode(bytes: &[u8], entry: &Entry, limits: Limits) -> Result<Piec
     Ok(piece)
 }
 
-fn decode_header(cursor: &mut Window<'_>, id: PieceId) -> Option<Counts> {
+fn decode_header(cursor: &mut Window<'_>, id: PieceId) -> Option<(Counts, bool)> {
     if cursor.take(4)? != PIECE_MAGIC || cursor.u32()? != id.0 {
         return None;
     }
     let counts = Counts::decode(cursor)?;
-    cursor.zero(12)?;
-    Some(counts)
+    let flags = cursor.u32()?;
+    if flags & !HAS_PLACEMENT != 0 {
+        return None;
+    }
+    cursor.zero(8)?;
+    Some((counts, flags & HAS_PLACEMENT != 0))
+}
+
+fn decode_placement(cursor: &mut Window<'_>) -> Option<Placement> {
+    let origin = Point::new(cursor.i32()?, cursor.i32()?, cursor.i32()?);
+    let axes = [
+        AxisDirection::from_index(cursor.u8()?)?,
+        AxisDirection::from_index(cursor.u8()?)?,
+        AxisDirection::from_index(cursor.u8()?)?,
+    ];
+    cursor.zero(1)?;
+    Placement::new(origin, axes)
 }
 
 fn invalid_row(piece: PieceId, source: Source, detail: &str) -> Issue {
@@ -193,7 +234,18 @@ pub(super) fn encode_piece(
     bytes.add(PIECE_MAGIC);
     bytes.u32(piece.id.0);
     counts.write(&mut bytes);
-    bytes.zero(12);
+    let placed = !piece.placement.is_identity();
+    bytes.u32(if placed { HAS_PLACEMENT } else { 0 });
+    bytes.zero(8);
+    if placed {
+        for coordinate in piece.placement.origin.values() {
+            bytes.i32(coordinate);
+        }
+        for direction in piece.placement.axes {
+            bytes.u8(direction.index());
+        }
+        bytes.u8(0);
+    }
     for vertex in vertices {
         bytes.u32(vertex.key.label);
         match vertex.value {

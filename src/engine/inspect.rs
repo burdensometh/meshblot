@@ -3,7 +3,8 @@ use std::io::{Read, Seek};
 
 use crate::geometry::{MeshMeasures, SpatialIndex};
 use crate::model::{
-    Bounds, Code, FaceKey, Issue, Limits, PieceId, Source, Subject, Vertex, VertexKey, Work,
+    Bounds, Code, FaceKey, Issue, Limits, PieceId, Placement, Source, Subject, Vertex, VertexKey,
+    Work,
 };
 use crate::topology::{inspect_topology, Components, Topology};
 use crate::wire::{read_archive, ReadError};
@@ -36,6 +37,7 @@ pub struct PieceSummary {
     pub faces: usize,
     pub seams: usize,
     pub accepted_faces: usize,
+    pub placement: Option<Placement>,
     pub owned_bounds: Option<Bounds>,
     pub face_bounds: Option<Bounds>,
 }
@@ -50,6 +52,7 @@ pub struct Inspection {
     pub archive_bytes: u64,
     pub data_start: u64,
     pub(crate) vertices: BTreeMap<VertexKey, Vertex>,
+    pub(crate) placements: BTreeMap<PieceId, Placement>,
     pub(crate) spatial: SpatialIndex,
     pub(crate) outgoing: BTreeMap<FaceKey, Vec<usize>>,
 }
@@ -124,6 +127,7 @@ pub fn inspect<R: Read + Seek>(input: R, limits: Limits) -> Result<Inspection, R
             faces: row.decoded.as_ref().map_or(0, |piece| piece.faces.len()),
             seams: row.decoded.as_ref().map_or(0, |piece| piece.seams.len()),
             accepted_faces: summary.map_or(0, |entry| entry.0),
+            placement: row.decoded.as_ref().map(|piece| piece.placement),
             owned_bounds: entry.owned_bounds,
             face_bounds: summary.map(|entry| entry.1),
         }
@@ -132,6 +136,10 @@ pub fn inspect<R: Read + Seek>(input: R, limits: Limits) -> Result<Inspection, R
     let vertices = decoded
         .iter()
         .flat_map(|piece| piece.vertices.iter().copied().map(|vertex| (vertex.key, vertex)))
+        .collect();
+    let placements = decoded
+        .iter()
+        .map(|piece| (piece.id, piece.placement))
         .collect();
     let components = Components::build(&topology.faces, &topology.edges);
     let spatial = SpatialIndex::build(topology.faces.values());
@@ -154,6 +162,7 @@ pub fn inspect<R: Read + Seek>(input: R, limits: Limits) -> Result<Inspection, R
         archive_bytes: archive.directory.archive_length,
         data_start: archive.directory.data_start,
         vertices,
+        placements,
         spatial,
         outgoing,
     })

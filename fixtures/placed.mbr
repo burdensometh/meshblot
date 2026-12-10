@@ -1,0 +1,28 @@
+meshblot 1
+
+# 10 and 20 deliver the same seam from different local coordinates.
+piece 10
+vertex 1 0 0 0
+vertex 2 4 0 0
+vertex 3 0 4 0
+face 1 1 2 3 7
+seam 1 0 20 2 0
+end
+
+piece 20
+axes 100 0 0 -x +y +z
+alias 1 10 2
+alias 2 10 1
+vertex 3 96 -4 2
+face 2 1 2 3 7
+seam 2 0 10 1 0
+end
+
+# 30 owns the same real triangle as 10 under a fully flipped system.
+piece 30
+axes 100 200 300 -x -y -z
+vertex 1 100 200 300
+vertex 2 96 200 300
+vertex 3 100 196 300
+face 1 1 2 3 9
+end

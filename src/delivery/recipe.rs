@@ -20,6 +20,18 @@ pub fn write_recipe<'a, W: Write>(
 
 fn append_piece<W: Write>(output: &mut Output<W>, piece: &Piece) -> io::Result<()> {
     output.line(format_args!("piece {}", piece.id))?;
+    let placement = piece.placement;
+    if !placement.is_identity() {
+        output.line(format_args!(
+            "axes {} {} {} {} {} {}",
+            placement.origin.x,
+            placement.origin.y,
+            placement.origin.z,
+            placement.axes[0].token(),
+            placement.axes[1].token(),
+            placement.axes[2].token(),
+        ))?;
+    }
     let mut vertices: Vec<_> = piece.vertices.iter().collect();
     vertices.sort_by_key(|vertex| vertex.key.label);
     for vertex in vertices {

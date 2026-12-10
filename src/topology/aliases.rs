@@ -1,14 +1,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::model::{
-    Code, Exceeded, Issue, LimitKind, Piece, RootVertex, Source, Subject, Vertex, VertexKey,
-    VertexValue,
+    Code, Exceeded, Issue, LimitKind, Piece, PieceId, Placement, RootVertex, Source, Subject,
+    Vertex, VertexKey, VertexValue,
 };
 
 #[derive(Clone, Copy, Debug)]
 pub enum Fault {
     Missing(VertexKey),
     Cycle(VertexKey, Source),
+    Placement(VertexKey),
 }
 
 pub type Resolution = Result<RootVertex, Fault>;
@@ -26,10 +27,14 @@ impl Resolutions {
             .flat_map(|piece| &piece.vertices)
             .map(|vertex| (vertex.key, vertex))
             .collect();
+        let placements: BTreeMap<PieceId, Placement> = pieces
+            .iter()
+            .map(|piece| (piece.id, piece.placement))
+            .collect();
         let mut resolutions = Self::default();
         for key in vertices.keys().copied() {
             if !resolutions.values.contains_key(&key) {
-                resolutions.follow(key, &vertices, budget)?;
+                resolutions.follow(key, &vertices, &placements, budget)?;
             }
         }
         Ok(resolutions)
@@ -39,6 +44,7 @@ impl Resolutions {
         &mut self,
         start: VertexKey,
         vertices: &BTreeMap<VertexKey, &Vertex>,
+        placements: &BTreeMap<PieceId, Placement>,
         budget: usize,
     ) -> Result<(), Exceeded> {
         let mut path = Vec::new();
@@ -62,11 +68,18 @@ impl Resolutions {
             path.push(current);
             match row.value {
                 VertexValue::Owned(point) => {
-                    break Ok(RootVertex {
-                        key: current,
-                        point,
-                        source: row.source,
-                    });
+                    // The owning piece's coordinate system places the root point.
+                    let placed = placements
+                        .get(&current.piece)
+                        .and_then(|placement| placement.apply(point));
+                    break match placed {
+                        Some(real) => Ok(RootVertex {
+                            key: current,
+                            point: real,
+                            source: row.source,
+                        }),
+                        None => Err(Fault::Placement(current)),
+                    };
                 }
                 VertexValue::Alias(next) => current = next,
             }
@@ -100,10 +113,20 @@ impl Resolutions {
                     format!("alias chain reaches a cycle anchored at {anchor}"),
                 )
                 .related(source),
+                Err(Fault::Placement(owner)) => Issue::new(
+                    Code::Placement,
+                    Subject::Vertex(vertex.key),
+                    vertex.source,
+                    format!("alias chain ends at {owner} which has no deliverable position"),
+                ),
             };
             // One example per root cause in each piece keeps repeated aliases readable.
             let anchor = match self.get(vertex.key) {
-                Err(Fault::Missing(missing) | Fault::Cycle(missing, _)) => missing,
+                Err(
+                    Fault::Missing(anchor)
+                    | Fault::Cycle(anchor, _)
+                    | Fault::Placement(anchor),
+                ) => anchor,
                 Ok(_) => unreachable!(),
             };
             if reported.insert((vertex.key.piece, issue.code, anchor)) {

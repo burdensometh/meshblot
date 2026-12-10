@@ -9,10 +9,12 @@ pub const VERSION: u16 = 1;
 pub const HEADER: usize = 48;
 pub const ENTRY: usize = 64;
 pub const PIECE_HEADER: usize = 32;
+pub const PLACEMENT: usize = 16;
 pub const VERTEX: usize = 24;
 pub const FACE: usize = 24;
 pub const SEAM: usize = 24;
 pub const HAS_BOUNDS: u32 = 1;
+pub const HAS_PLACEMENT: u32 = 1;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Header {
@@ -105,8 +107,9 @@ impl Counts {
         self.vertices.checked_add(self.faces)?.checked_add(self.seams)
     }
 
-    pub fn length(self) -> Option<usize> {
+    pub fn length(self, placement: bool) -> Option<usize> {
         PIECE_HEADER
+            .checked_add(if placement { PLACEMENT } else { 0 })?
             .checked_add(self.vertices.checked_mul(VERTEX)?)?
             .checked_add(self.faces.checked_mul(FACE)?)?
             .checked_add(self.seams.checked_mul(SEAM)?)

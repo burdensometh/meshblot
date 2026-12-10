@@ -33,3 +33,21 @@ grep -q '^stars.*boundary=7' "$temp/stars.tsv"
 test "$(grep -c '^f ' "$temp/partitions/component-10-1.obj")" = 2
 test "$(grep -c '^f ' "$temp/partitions/component-30-1.obj")" = 1
 printf '%s\n' 'PASS public joined mesh, query closure, section, route and partition'
+
+"$bin" pack fixtures/placed.mbr "$temp/placed.mb" --verified
+"$bin" audit "$temp/placed.mb" --faces > "$temp/placed-audit.tsv"
+grep -q 'archive.*valid.*faces=3.*issues=0' "$temp/placed-audit.tsv"
+grep -q 'axes=100,0,0:-x,+y,+z' "$temp/placed-audit.tsv"
+grep -q 'axes=-' "$temp/placed-audit.tsv"
+"$bin" unpack "$temp/placed.mb" "$temp/placed-unpacked.mbr"
+grep -q '^axes 100 0 0 -x +y +z$' "$temp/placed-unpacked.mbr"
+grep -q '^axes 100 200 300 -x -y -z$' "$temp/placed-unpacked.mbr"
+"$bin" pack "$temp/placed-unpacked.mbr" "$temp/placed-repacked.mb" --verified
+cmp "$temp/placed.mb" "$temp/placed-repacked.mb"
+"$bin" export "$temp/placed.mb" "$temp/placed.obj" --pieces 20 --box 3,-5,1:5,-3,3 --mode seeds
+grep -q '^v 4 -4 2$' "$temp/placed.obj"
+test "$(grep -c '^v ' "$temp/placed.obj")" = 3
+"$bin" stats "$temp/placed.mb" > "$temp/placed-stats.tsv"
+grep -q 'selection.*faces=3.*vertices=7.*positions=4' "$temp/placed-stats.tsv"
+"$bin" compare "$temp/sheet.mb" "$temp/placed.mb"
+printf '%s\n' 'PASS placed pieces share real positions, round-trip and compare clean'
