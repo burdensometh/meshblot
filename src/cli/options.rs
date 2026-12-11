@@ -17,20 +17,37 @@ USAGE
   meshblot audit ARCHIVE [--faces] [--no-links] [--no-pieces] [--no-components]
                          [--output FILE]
   meshblot export ARCHIVE OUTPUT [--pieces LIST] [--groups LIST] [--box BOX]
-                                 [--mode connected|seeds]
+                                 [--mode connected|seeds] [--strict]
   meshblot preview ARCHIVE OUTPUT [selection options] [--view x|y|z|iso]
                                   [--size WIDTHxHEIGHT] [--labels] [--no-seams]
+                                  [--strict]
+  meshblot strict ARCHIVE [selection options] [--output FILE]
   meshblot stats ARCHIVE [selection options] [--output FILE]
   meshblot stars ARCHIVE [selection options] [--all] [--output FILE]
   meshblot route ARCHIVE FROM_PIECE:FACE TO_PIECE:FACE [--output FILE]
-  meshblot partition ARCHIVE DIRECTORY [selection options]
+  meshblot partition ARCHIVE DIRECTORY [selection options] [--strict]
   meshblot section ARCHIVE AXIS LEVEL [selection options] [--output FILE]
   meshblot compare BEFORE AFTER [selection options] [--physical] [--output FILE]
   meshblot trace ARCHIVE PIECE:VERTEX [--steps N] [--output FILE]
 
-BOX is minX,minY,minZ:maxX,maxY,maxZ with both endpoints included.
+BOX is minX,minY,minZ:maxX,maxY:maxZ with both endpoints included.
 Seed filters combine piece, group and spatial envelope. Connected mode grows
 seeds through certified half-edges. File arguments accept native path names.
+
+STRICT FAN PRE-CHECK
+  The opt-in strict pre-check finds vertices where several face fans meet only
+  through one shared resolved vertex identity. Every edge of those faces stays
+  legal, so the ordinary audit accepts them, yet a downstream that takes a
+  single fan per vertex must reject them.
+    meshblot strict ARCHIVE [selection options]   report the split vertices,
+      each fan group with its faces and sources, and every excluded face
+      (exit 3 when the selection is rejected)
+    meshblot export|preview ARCHIVE OUTPUT --strict
+    meshblot partition ARCHIVE DIRECTORY --strict
+      run the same pre-check and keep rejected faces out of the output
+  Faces are grouped by resolved vertex identity, never by coordinates, so
+  pieces with equal owned points but distinct vertex rows stay deliverable.
+  Without --strict the audit, selection and delivery rules are unchanged.
 
 BUDGETS
   --archive-bytes N   --piece-bytes N    --read-bytes N
@@ -74,6 +91,12 @@ pub enum Action {
         path: PathBuf,
         selector: Selector,
         preview: Option<SvgOptions>,
+        strict: bool,
+    },
+    Strict {
+        archive: PathBuf,
+        out: Option<PathBuf>,
+        selector: Selector,
     },
     Stats {
         archive: PathBuf,
@@ -96,6 +119,7 @@ pub enum Action {
         archive: PathBuf,
         destination: PathBuf,
         selector: Selector,
+        strict: bool,
     },
     Section {
         archive: PathBuf,
@@ -121,7 +145,7 @@ pub enum Action {
 
 static FLAG_NAMES: &[&str] = &[
     "verified", "faces", "no-links", "no-pieces", "no-components", "labels",
-    "no-seams", "physical", "all",
+    "no-seams", "physical", "all", "strict",
 ];
 
 #[derive(Default)]
@@ -305,6 +329,15 @@ impl Spec {
                     path: self.path(1),
                     selector: self.selector()?,
                     preview: if name == "preview" { Some(self.preview()?) } else { None },
+                    strict: self.flag("strict"),
+                })
+            }
+            "strict" => {
+                self.require_count(name, 1)?;
+                Ok(Action::Strict {
+                    archive: self.path(0),
+                    out: self.out(),
+                    selector: self.selector()?,
                 })
             }
             "stats" => {
@@ -336,6 +369,7 @@ impl Spec {
                     archive: self.path(0),
                     destination: self.path(1),
                     selector: self.selector()?,
+                    strict: self.flag("strict"),
                 })
             }
             "section" => {

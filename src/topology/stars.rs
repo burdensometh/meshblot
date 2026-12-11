@@ -28,6 +28,7 @@ pub struct Fan {
     pub root: FaceKey,
     pub size: usize,
     pub terminal_sides: usize,
+    pub members: Vec<FaceKey>,
 }
 
 #[derive(Debug)]
@@ -101,11 +102,11 @@ fn fan_members(
     seen: &mut BTreeSet<FaceKey>,
 ) -> (Fan, bool) {
     let mut queue = VecDeque::from([root]);
-    let mut size = 0;
+    let mut members = Vec::new();
     let mut terminal_sides = 0;
     let mut irregular = false;
     while let Some(face) = queue.pop_front() {
-        size += 1;
+        members.push(face);
         let adjacent = neighbors.get(&face).map_or(&[][..], |faces| faces.as_slice());
         terminal_sides += 2usize.saturating_sub(adjacent.len());
         irregular |= adjacent.len() > 2;
@@ -115,5 +116,7 @@ fn fan_members(
             }
         }
     }
-    (Fan { root, size, terminal_sides }, irregular)
+    members.sort_unstable();
+    let size = members.len();
+    (Fan { root, size, terminal_sides, members }, irregular)
 }

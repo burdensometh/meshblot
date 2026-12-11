@@ -48,6 +48,8 @@ A face refers to local vertex labels, including aliases. Alias chains may traver
 
 The baseline uses a piece as the isolation unit. A wrong row, undirected edge with more than two incident faces, degenerate triangle or incorrect seam can reject its piece. A decoded piece that depends on a rejected piece is also rejected. Dependency goes from the piece declaring the reference to the piece it uses. There is no topology proof for unreadable or rejected pieces. Geometry from independently certified pieces remains exportable.
 
+The optional strict fan pre-check is a separate, opt-in phase. It groups the faces at every resolved vertex identity into edge-connected fans. A vertex with more than one fan, or with one irregular fan, is a split star: each edge around it is still legal, so the ordinary rules accept the pieces, but the downstream single-fan contract cannot. The pre-check rejects every face of every group at such a vertex and repeats until no remaining vertex is rejected, because removing a face can split another fan. Fan membership uses resolved vertex identities, not coordinates, so pieces whose owned points coincide but whose vertex rows are distinct are never merged. The default audit, selection and export rules do not run this phase.
+
 ## Text recipe
 
 UTF-8 text begins with meshblot 1. Fields are separated by ASCII whitespace; # introduces a line comment. Every piece ends with end. Each record is one physical line. Detail declarations can be given in any order after the piece declaration. Output made by pack sorts piece IDs, vertex labels, face labels and seam sides. Unpack normalizes the same order.

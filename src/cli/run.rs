@@ -5,7 +5,7 @@ use std::path::Path;
 
 use crate::delivery::{
     partition, publish, write_audit, write_delta, write_layout, write_obj, write_recipe, write_route,
-    write_section, write_stars, write_stats, write_svg, write_trace, Output,
+    write_section, write_stars, write_stats, write_strict, write_svg, write_trace, Output,
 };
 use crate::engine::{compare, inspect, select, trace, Inspection, TraceEnd};
 use crate::model::Limits;
@@ -36,23 +36,45 @@ pub fn execute(command: Command) -> RunResult<u8> {
             report(out.as_deref(), limits, |out| write_audit(out, &state, options))?;
             Ok(result(&state))
         }
-        Action::Geometry { archive, path, selector, preview } => {
+        Action::Geometry { archive, path, selector, preview, strict } => {
             check_destination(Some(&path), &[&archive])?;
             let state = open(&archive, limits)?;
             let selection = select(&state, selector);
+            let (delivery, rejected) = match strict.then(|| selection.strict_precheck()) {
+                Some(report) => {
+                    let rejected = report.rejected();
+                    if rejected {
+                        eprintln!(
+                            "meshblot: strict pre-check excluded {} face(s) at {} split vertex/vertices; run `meshblot strict` for fan and face sources",
+                            report.rejected_face_count(),
+                            report.vertices.len(),
+                        );
+                    }
+                    (selection.strict_with(&report), rejected)
+                }
+                None => (selection, false),
+            };
             let bytes = publish(&path, limits.output_bytes, |out| {
                 if let Some(options) = preview {
-                    write_svg(out, &selection, options)
+                    write_svg(out, &delivery, options)
                 } else {
-                    write_obj(out, &selection)
+                    write_obj(out, &delivery)
                 }
             })?;
             eprintln!(
                 "meshblot: {} seed faces, {} emitted faces, {} face/owner pieces, {} output bytes, {} issue(s)",
-                selection.seeds.len(), selection.faces.len(), selection.witnesses.len(),
+                delivery.seeds.len(), delivery.faces.len(), delivery.witnesses.len(),
                 bytes, state.issues.len(),
             );
-            Ok(result(&state))
+            Ok(if rejected { 3 } else { result(&state) })
+        }
+        Action::Strict { archive, out, selector } => {
+            check_destination(out.as_deref(), &[&archive])?;
+            let state = open(&archive, limits)?;
+            let selection = select(&state, selector);
+            let strict = selection.strict_precheck();
+            report(out.as_deref(), limits, |out| write_strict(out, &selection, &strict))?;
+            Ok(if strict.rejected() { 3 } else { result(&state) })
         }
         Action::Stats { archive, out, selector } => {
             check_destination(out.as_deref(), &[&archive])?;
@@ -75,15 +97,29 @@ pub fn execute(command: Command) -> RunResult<u8> {
             report(out.as_deref(), limits, |out| write_route(out, &route))?;
             Ok(if matches!(route, Route::Found { .. }) { 0 } else { 3 })
         }
-        Action::Partition { archive, destination, selector } => {
+        Action::Partition { archive, destination, selector, strict } => {
             let state = open(&archive, limits)?;
             let selection = select(&state, selector);
-            let delivery = partition(&selection, &destination, limits.output_bytes)?;
+            let (delivery, rejected) = match strict.then(|| selection.strict_precheck()) {
+                Some(report) => {
+                    let rejected = report.rejected();
+                    if rejected {
+                        eprintln!(
+                            "meshblot: strict pre-check excluded {} face(s) at {} split vertex/vertices; run `meshblot strict` for fan and face sources",
+                            report.rejected_face_count(),
+                            report.vertices.len(),
+                        );
+                    }
+                    (selection.strict_with(&report), rejected)
+                }
+                None => (selection, false),
+            };
+            let staged = partition(&delivery, &destination, limits.output_bytes)?;
             eprintln!(
                 "meshblot: {} files, {} emitted faces, {} output bytes, {} issue(s)",
-                delivery.files, delivery.faces, delivery.bytes, state.issues.len(),
+                staged.files, staged.faces, staged.bytes, state.issues.len(),
             );
-            Ok(result(&state))
+            Ok(if rejected { 3 } else { result(&state) })
         }
         Action::Section { archive, out, axis, level, selector } => {
             check_destination(out.as_deref(), &[&archive])?;

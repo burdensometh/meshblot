@@ -33,3 +33,24 @@ grep -q '^stars.*boundary=7' "$temp/stars.tsv"
 test "$(grep -c '^f ' "$temp/partitions/component-10-1.obj")" = 2
 test "$(grep -c '^f ' "$temp/partitions/component-30-1.obj")" = 1
 printf '%s\n' 'PASS public joined mesh, query closure, section, route and partition'
+
+# Strict fan pre-check: the bow-tie shares only vertex 40:1 and every edge
+# stays valid, so the default audit and export still deliver all three faces.
+# The strict pre-check rejects both fan groups and strict export keeps only
+# the co-located piece 50, which owns independent vertex identities.
+"$bin" pack fixtures/bowtie.mbr "$temp/bowtie.mb" --verified
+"$bin" audit "$temp/bowtie.mb" > "$temp/bowtie-audit.tsv"
+grep -q 'archive.*valid.*faces=3.*issues=0' "$temp/bowtie-audit.tsv"
+"$bin" strict "$temp/bowtie.mb" > "$temp/bowtie-strict.tsv" || test $? = 3
+grep -q '^strict.*rejected.*strict-faces=1.*rejected=2' "$temp/bowtie-strict.tsv"
+grep -q "$(printf '^vertex\t40:1\tsplit')" "$temp/bowtie-strict.tsv"
+grep -q "$(printf '^fan\t40:1\troot=40:1\t.*faces=40:1@')" "$temp/bowtie-strict.tsv"
+grep -q "$(printf '^exclude\t40:2')" "$temp/bowtie-strict.tsv"
+"$bin" export "$temp/bowtie.mb" "$temp/bowtie-default.obj"
+test "$(grep -c '^f ' "$temp/bowtie-default.obj")" = 3
+"$bin" export "$temp/bowtie.mb" "$temp/bowtie-strict.obj" --strict || test $? = 3
+test "$(grep -c '^f ' "$temp/bowtie-strict.obj")" = 1
+grep -q '^# face 50:1' "$temp/bowtie-strict.obj"
+"$bin" partition "$temp/bowtie.mb" "$temp/bowtie-parts" --strict || test $? = 3
+test "$(grep -c '^f ' "$temp/bowtie-parts/component-50-1.obj")" = 1
+printf '%s\n' 'PASS strict fan pre-check rejection and strict delivery exclusion'

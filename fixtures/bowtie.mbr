@@ -1,0 +1,22 @@
+meshblot 1
+
+# Two triangles share only vertex 1 (bow-tie). Every edge is legal, but the
+# star at 1 has two fans.
+piece 40
+vertex 1 0 0 0
+vertex 2 4 0 0
+vertex 3 0 4 0
+vertex 4 -4 0 0
+vertex 5 0 -4 0
+face 1 1 2 3 5
+face 2 1 4 5 5
+end
+
+# A separate piece with exactly the same coordinates as the bow-tie vertices,
+# but its own owned vertex identities. It must remain deliverable.
+piece 50
+vertex 1 0 0 0
+vertex 2 4 0 0
+vertex 3 0 4 0
+face 1 1 2 3 6
+end

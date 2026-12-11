@@ -1,10 +1,11 @@
+use std::collections::BTreeSet;
 use std::fmt;
 use std::io::{self, Write};
 
 use crate::engine::{Delta, Inspection, Selection, Trace, TraceEnd};
 use crate::geometry::SurfaceGroup;
 use crate::model::{Bounds, Issue, PieceId, Source, VertexValue, Work};
-use crate::topology::Proof;
+use crate::topology::{Proof, StrictReport};
 
 use super::Output;
 
@@ -246,4 +247,52 @@ where
         }
         Ok(())
     }
+}
+
+pub fn write_strict<W: Write>(
+    output: &mut Output<W>,
+    selection: &Selection<'_>,
+    report: &StrictReport,
+) -> io::Result<()> {
+    output.line(format_args!(
+        "strict\tv1\t{}\tfaces={}\tstrict-faces={}\trejected={}\tvertices={}\trounds={}",
+        if report.rejected() { "rejected" } else { "clean" },
+        selection.faces.len(),
+        selection.faces.len() - report.rejected_faces.len(),
+        report.rejected_faces.len(),
+        report.vertices.len(),
+        report.rounds,
+    ))?;
+    for vertex in &report.vertices {
+        let at = OptionalSource(vertex.source);
+        output.line(format_args!(
+            "vertex\t{}\t{}\t{}\tfan-groups={}",
+            vertex.key,
+            vertex.kind.code(),
+            at,
+            vertex.fans.len(),
+        ))?;
+        for fan in &vertex.fans {
+            let members = fan
+                .members
+                .iter()
+                .map(|member| format!("{}@{}", member.face, member.source))
+                .collect::<Vec<_>>()
+                .join(",");
+            let pieces = fan
+                .members
+                .iter()
+                .map(|member| member.face.piece)
+                .collect::<BTreeSet<_>>();
+            let pieces = Pieces(pieces.iter().copied());
+            output.line(format_args!(
+                "fan\t{}\troot={}\tsize={}\tterminal={}\tpieces={pieces}\tfaces={members}",
+                vertex.key, fan.root, fan.size, fan.terminal_sides,
+            ))?;
+        }
+    }
+    for face in &report.rejected_faces {
+        output.line(format_args!("exclude\t{face}"))?;
+    }
+    Ok(())
 }

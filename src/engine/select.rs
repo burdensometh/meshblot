@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::geometry::{section, Axis, FaceCut, MeshMeasures, Plane};
 use crate::model::{Bounds, FaceKey, PieceId, ResolvedFace, VertexKey, Work};
-use crate::topology::{Adjacency, ComponentId};
+use crate::topology::{strict_partition, Adjacency, ComponentId, StrictReport};
 
 use super::Inspection;
 
@@ -42,7 +42,7 @@ pub struct Selection<'a> {
     pub work: Work,
 }
 
-impl Selection<'_> {
+impl<'a> Selection<'a> {
     pub fn emitted_faces(&self) -> impl Iterator<Item = &ResolvedFace> {
         self.faces.iter().map(|key| &self.source.topology.faces[key])
     }
@@ -70,6 +70,40 @@ impl Selection<'_> {
         MeshMeasures::calculate(self.emitted_faces())
     }
 
+    /// Run the opt-in strict fan partition precheck over the selected faces.
+    ///
+    /// The default selection and delivery paths never call this; only callers
+    /// that ask for strict output use the report to keep multi-fan faces out.
+    pub fn strict_precheck(&self) -> StrictReport {
+        strict_partition(self.emitted_faces(), self.adjacencies())
+    }
+
+    /// A selection that excludes every face the strict precheck rejects.
+    ///
+    /// Surviving faces keep their original components, so a strict partition
+    /// stages every remaining fan rather than dropping whole pieces. Faces that
+    /// share only coordinates, with independently owned vertices, are not
+    /// affected and stay deliverable.
+    pub fn strict(&self) -> Selection<'a> {
+        let report = self.strict_precheck();
+        self.strict_with(&report)
+    }
+
+    /// Apply an already computed strict report to this selection.
+    pub fn strict_with(&self, report: &StrictReport) -> Selection<'a> {
+        let faces: BTreeSet<FaceKey> = self
+            .faces
+            .difference(&report.rejected_faces)
+            .copied()
+            .collect();
+        let seeds: BTreeSet<FaceKey> = self.seeds.intersection(&faces).copied().collect();
+        let components = faces
+            .iter()
+            .filter_map(|face| self.source.components.of(*face))
+            .collect();
+        self.with_faces(faces, seeds, components)
+    }
+
     pub fn cross_sections(&self, axis: Axis, value: i32) -> impl Iterator<Item = FaceCut> + '_ {
         let plane = Plane { axis, level: value };
         self.emitted_faces().filter_map(move |face| section(*face, plane))
@@ -95,6 +129,25 @@ impl Selection<'_> {
             seeds,
             faces,
             components: BTreeSet::from([id]),
+            witnesses,
+            tested_faces: self.tested_faces,
+            work,
+        }
+    }
+
+    pub(crate) fn with_faces(
+        &self,
+        faces: BTreeSet<FaceKey>,
+        seeds: BTreeSet<FaceKey>,
+        components: BTreeSet<ComponentId>,
+    ) -> Self {
+        let witnesses = owners(self.source, &faces);
+        let work = Work { selected_faces: faces.len(), ..self.work };
+        Self {
+            source: self.source,
+            seeds,
+            faces,
+            components,
             witnesses,
             tested_faces: self.tested_faces,
             work,
